@@ -1,26 +1,34 @@
 local M = {}
 
+local function window_title(session_id, window)
+  if window.label ~= "Window " .. window.window_id:sub(-8) then return window.label end
+  local pane = { session_id = session_id, block_id = window.focused_block_id }
+  local terminal = "com.superlogical.terminal"
+  local title = rex.block.call(terminal, "title", pane)
+  if title and title.title and title.title ~= "" then return title.title end
+
+  local process = rex.block.call(terminal, "process", pane)
+  local program = process and (process.foreground or process.child)
+  if not program or not program.name then return window.label end
+  local folder = (program.cwd or ""):match("([^/]+)/?$")
+  return folder and (program.name .. " · " .. folder) or program.name
+end
+
 local function pick_window(ctx)
-  local client_id = assert(ctx.client_id, "Window picker requires a Rex client")
+  assert(ctx.client_id, "Window picker requires a Rex client")
   local items, sessions = {}, {}
   local list = assert(rex.call("session.list"))
 
   for _, session in ipairs(list.sessions or {}) do
-    local result = assert(rex.call("target.complete", {
-      kinds = { "window" },
-      scope = { session = session.session_id },
-      prefix = "",
-    }))
-    for _, match in ipairs(result.completions or {}) do
-      -- Only ordinals give one entry per tab in tab order, even for duplicate labels.
-      if match.form == "ordinal" then
-        local window = match.target
-        items[#items + 1] = {
-          id = window.window_id,
-          title = string.format("%s / %d. %s", session.label, window.ordinal, window.label),
-        }
-        sessions[window.window_id] = session.session_id
-      end
+    local sid = session.session_id
+    -- The action needs an attached session to read its terminal titles.
+    local view = assert(rex.call("session.attach", { session_id = sid })).view
+    for index, window in ipairs(view.windows or {}) do
+      items[#items + 1] = {
+        id = window.window_id,
+        title = string.format("%s / %d. %s", session.label, index, window_title(sid, window)),
+      }
+      sessions[window.window_id] = sid
     end
   end
 
@@ -34,11 +42,15 @@ local function pick_window(ctx)
     error(detail or reason)
   end
 
-  assert(rex.client.perform{
-    client_id = client_id,
-    action = "session.select",
-    args = { session_id = sessions[id], window_id = id },
-  })
+  local sid = sessions[id]
+  local view = assert(rex.call("session.view", { session_id = sid }))
+  for _, window in ipairs(view.windows or {}) do
+    if window.window_id == id then
+      rex.client.queue("session.select", { session_id = sid, window_id = id })
+      return
+    end
+  end
+  error("This tab was closed or moved. Open Switch window again.")
 end
 
 function M.setup()

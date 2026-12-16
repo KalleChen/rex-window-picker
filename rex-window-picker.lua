@@ -43,18 +43,16 @@ local function pick_window(ctx)
   end
 
   local sid = sessions[id]
-  local view = assert(rex.call("session.view", { session_id = sid }))
-  for _, window in ipairs(view.windows or {}) do
+  local target = assert(rex.call("session.attach", { session_id = sid }))
+  for _, window in ipairs(target.view.windows or {}) do
     if window.window_id == id then
       local args = { session_id = sid, window_id = id }
-      local caller = assert(rex.call("client.inspect", { client_id = ctx.client_id })).client
-      if caller.info.kind == "cli" then
-        -- Only the CLI knows which app its -C argument selected.
+      if target.client_id == ctx.client_id then
         rex.client.queue("session.select", args)
       else
-        -- Route through the connection on this server, not the app's local host.
+        -- The same app has a different client ID on each Rex server.
         assert(rex.call("client.perform", {
-          client_id = ctx.client_id,
+          client_id = target.client_id,
           session_id = sid,
           block_id = window.focused_block_id,
           action = "session.select",

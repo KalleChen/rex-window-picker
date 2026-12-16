@@ -1,5 +1,6 @@
 local actions, bindings = {}, {}
-local choice, request, closed, queued
+local choice, request, close_on_pick, queued
+local connection = "mini-connection"
 local generated = { window_id = "window:12345678", label = "Window 12345678", focused_block_id = "b1" }
 local windows = {
   s1 = { generated, { window_id = "w2", label = "Logs" } },
@@ -18,20 +19,16 @@ rex = {
       } }
     end
     if method == "session.attach" then
-      return { view = { windows = windows[args.session_id] } }
-    end
-    if method == "client.inspect" then
-      return { client = { info = { kind = args.client_id == "cli" and "cli" or "app" } } }
+      return { client_id = connection, view = { windows = windows[args.session_id] } }
     end
     if method == "client.perform" then
       assert(not request and args.action == "session.select")
-      assert(args.client_id == "remote-app")
+      assert(args.client_id == "mini-connection")
       assert(args.session_id == "s2" and args.block_id == "b3")
       request = args.args
       return { performed_by = args.client_id }
     end
-    assert(method == "session.view")
-    return { windows = closed and {} or windows[args.session_id] }
+    error("unexpected Rex method: " .. method)
   end,
   block = {
     call = function(creator, method, args)
@@ -51,6 +48,7 @@ rex = {
       assert(items[2].title == "Alpha / 2. Logs")
       assert(items[3].title == "Beta / 1. Logs")
       if not choice then return nil, "cancelled" end
+      if close_on_pick then windows.s1 = {} end
       return items[choice].id
     end,
   },
@@ -69,16 +67,21 @@ run({ client_id = "a" })
 assert(not request, "cancel must not switch windows")
 
 choice = 3
-run({ client_id = "remote-app", session_id = "s1", block_id = "b1" })
+run({ client_id = "macbook-connection", server = "mini", session_id = "s1", block_id = "b1" })
 assert(not queued, "a remote app must resolve the tab on the picker server")
 assert(request.session_id == "s2" and request.window_id == "w3")
 
 terminal_title, choice, request = "", 1, nil
+connection = "cli"
 run({ client_id = "cli" })
 assert(queued, "the CLI forwards queued actions to its -C client")
 assert(request.session_id == "s1" and request.window_id == generated.window_id)
 
-closed, request = true, nil
+connection, request, queued = "local-app", nil, nil
+run({ client_id = "local-app" })
+assert(queued and request.window_id == generated.window_id)
+
+close_on_pick, request = true, nil
 local ok, message = pcall(run, { client_id = "a" })
 assert(not ok and message:find("closed or moved") and not request)
 assert(not pcall(run, {}))

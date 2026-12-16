@@ -50,17 +50,25 @@ unset FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE
 origin=$1 client=$2 select_script=$3 vim=$4 preview=$5
 shift 5
 pick() {
-  if [ "$vim" = true ]; then
-    set -- "$@" --no-input --header 'j/k move  / search  Esc back' \
-      --bind 'j:down,k:up,/:show-input+unbind(j,k,/)' \
-      --bind 'esc:transform:if [ "$FZF_INPUT_STATE" = enabled ]; then echo "hide-input+rebind(j,k,/)"; else echo abort; fi'
-  fi
+  actions='Enter switch'
   if [ "$preview" = true ]; then
+    actions="$actions  Ctrl-P preview  Ctrl-U/D scroll"
     set -- "$@" --preview '[ {3} != - ] && rex --autostart=false capture -s {1} -b {3} --trim | tail -n 500' \
-      --preview-window right,55%,follow \
+      --preview-window right,50%,follow,wrap,noinfo,border-rounded --preview-label ' Preview ' \
       --bind 'ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up,ctrl-p:toggle-preview'
   fi
+  hints=" Ctrl-J/K ↓↑  Esc close  $actions "
+  if [ "$vim" = true ]; then
+    hints=" j/k ↓↑  / search  Esc close  $actions "
+    set -- "$@" --no-input \
+      --bind "j:down,k:up,/:show-input+unbind(j,k,/)+change-border-label( Ctrl-J/K ↓↑  Esc back  $actions )" \
+      --bind "esc:change-border-label($hints)+transform:"'if [ "$FZF_INPUT_STATE" = enabled ]; then echo "hide-input+rebind(j,k,/)"; else echo abort; fi'
+  fi
   fzf --layout reverse --delimiter '\t' --with-nth 4.. --accept-nth 1,2 \
+    --highlight-line --pointer '▸' --gutter ' ' --list-border rounded --list-label ' Windows ' \
+    --border bottom --border-label "$hints" --border-label-pos 0:bottom \
+    --color 'dark,bg+:#81d9c8,fg+:#10151d:bold,pointer:#10151d,hl:#81d9c8,hl+:#254b70:underline' \
+    --color 'border:#546a80,label:#81d9c8,prompt:#81d9c8' \
     --with-shell '/bin/sh -c' --bind 'ctrl-j:down,ctrl-k:up' "$@"
 }
 choice=$(printf '%s\n' "$@" | pick) || {

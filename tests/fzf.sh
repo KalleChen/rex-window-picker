@@ -9,7 +9,7 @@ pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf "$dir"' EXIT
 while [ ! -S "$dir/server.sock" ]; do kill -0 "$pid"; sleep .05; done
 
-sid=$(rex --autostart=false new Alpha --window First --shell=none -- sh -c 'echo FIRST_PANE; sleep 60')
+sid=$(rex --autostart=false new Alpha --window First --shell=none -- sh -c 'echo FIRST_PANE 1234567890123456789012345678901234567890 WRAP_END; sleep 60')
 rex --autostart=false new Beta --window 'jk $(echo UNSAFE)' --shell=none -- sh -c 'seq 1 100; echo LAST_LINE; sleep 60'
 rex --autostart=false do -s "$sid" -b shell - <<'LUA'
 package.path = os.getenv("PWD") .. "/?.lua"
@@ -38,7 +38,7 @@ local function wait_closed()
   end
   error("Picker did not close")
 end
-local function check(keys, text, absent)
+local function check(keys, text, absent, format)
   local pane = {session_id = rex.session_id, block_id = picker}
   local terminal = "com.superlogical.terminal"
   if keys then
@@ -47,7 +47,7 @@ local function check(keys, text, absent)
     pane.data = nil
   end
   if not text then return end
-  pane.format = "text"
+  pane.format = format or "text"
   for _ = 1, 40 do
     rex.sleep(0.05)
     local screen = assert(rex.block.call(terminal, "format", pane)).content
@@ -58,16 +58,24 @@ end
 
 open()
 check(nil, "FIRST_PANE")
+check(nil, "WRAP_END")
+check(nil, " Windows ")
+check(nil, " Preview ")
+check(nil, "▸ Alpha / 1. First")
+check(nil, "\027[48;2;129;217;200mAlpha / 1. First  ", nil, "vt")
+check(nil, "j/k ↓↑  / search  Esc close  Enter switch  Ctrl-P preview  Ctrl-U/D scroll")
 check("j", "LAST_LINE")
-check(nil, "jk $(echo UNSAFE)")
-check("\021", "70 ", "LAST_LINE")
+check(nil, "jk $(echo UNSAFE)", "/101")
+check("\021", "75 ", "LAST_LINE")
 check("\004", "LAST_LINE")
 check("\016", "Alpha", "LAST_LINE")
 check("\016", "LAST_LINE")
 check("k", "FIRST_PANE")
 check("/jk", "LAST_LINE", "First")
 check(nil, "> jk")
+check(nil, "Ctrl-J/K ↓↑  Esc back", "/ search")
 check("\027", "LAST_LINE", "> jk")
+check(nil, "j/k ↓↑  / search", "Esc back")
 check("\027")
 wait_closed()
 
@@ -90,6 +98,7 @@ wait_closed()
 require("rex-window-picker").setup({picker = "fzf"})
 open()
 check(nil, "First", "FIRST_PANE")
+check(nil, "Ctrl-J/K ↓↑  Esc close  Enter switch", "Ctrl-P")
 check("jk", "Beta", "First")
 assert(call("session.transfer_window", {
   session_id = event.args.session_id, window_id = event.args.window_id, to_session_id = rex.session_id,

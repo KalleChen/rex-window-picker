@@ -8,8 +8,9 @@ Rex's [native picker](#native-picker) is the default. Enable the
 
 ![The fzf picker moves through Storefront tabs with j and k, searches for logs, previews the API log, and opens it.](docs/fzf-picker.gif)
 
-*In the demo, both Storefront and API have a Logs tab. Press **/**, type
-**logs**, then use **Ctrl+K** to preview the API tab and **Enter** to open it.*
+*The GIF shows actual Rex terminal output from sample sessions. Storefront
+and API both have a Logs tab. Press **/**, type **logs**, then use **Ctrl+K**
+to preview the API tab and **Enter** to open it.*
 
 ## Install
 
@@ -67,6 +68,9 @@ Run the config check and reload commands above. Open the picker with **Ctrl+A**
 then **w** or **Switch window** in the palette. Both `preview` and `vim_mode`
 default to `false`. With just `picker = "fzf"`, type to search and press
 **Esc** to close.
+
+The highlighted row shows which tab **Enter** will open. The shortcut bar
+at the bottom changes when you switch between navigation and search.
 
 | Key | Action |
 | --- | --- |

@@ -1,9 +1,9 @@
 local actions, bindings = {}, {}
-local choice, request, closed
+local choice, request, closed, queued
 local generated = { window_id = "window:12345678", label = "Window 12345678", focused_block_id = "b1" }
 local windows = {
   s1 = { generated, { window_id = "w2", label = "Logs" } },
-  s2 = { { window_id = "w3", label = "Logs" } },
+  s2 = { { window_id = "w3", label = "Logs", focused_block_id = "b3" } },
 }
 local terminal_title = "Review checkout"
 
@@ -19,6 +19,16 @@ rex = {
     end
     if method == "session.attach" then
       return { view = { windows = windows[args.session_id] } }
+    end
+    if method == "client.inspect" then
+      return { client = { info = { kind = args.client_id == "cli" and "cli" or "app" } } }
+    end
+    if method == "client.perform" then
+      assert(not request and args.action == "session.select")
+      assert(args.client_id == "remote-app")
+      assert(args.session_id == "s2" and args.block_id == "b3")
+      request = args.args
+      return { performed_by = args.client_id }
     end
     assert(method == "session.view")
     return { windows = closed and {} or windows[args.session_id] }
@@ -48,7 +58,7 @@ rex = {
     queue = function(action, args)
       assert(not request, "unexpected second jump")
       assert(action == "session.select")
-      request = args
+      request, queued = args, true
     end,
   },
 }
@@ -59,11 +69,13 @@ run({ client_id = "a" })
 assert(not request, "cancel must not switch windows")
 
 choice = 3
-run({ client_id = "b" })
+run({ client_id = "remote-app", session_id = "s1", block_id = "b1" })
+assert(not queued, "a remote app must resolve the tab on the picker server")
 assert(request.session_id == "s2" and request.window_id == "w3")
 
 terminal_title, choice, request = "", 1, nil
-run({ client_id = "b" })
+run({ client_id = "cli" })
+assert(queued, "the CLI forwards queued actions to its -C client")
 assert(request.session_id == "s1" and request.window_id == generated.window_id)
 
 closed, request = true, nil

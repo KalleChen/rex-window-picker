@@ -42,6 +42,53 @@ Rex can show the [native picker](https://www.superlogical.com/rex/docs/customize
 on multiple connected devices. The first response wins. Only the device that
 opened the picker receives the switch command. Rex limits the list to 2,000 items.
 
+## Optional fzf overlay
+
+`setup()` uses the native picker and needs no external tools. To use a floating
+terminal instead, replace the setup line with this call.
+
+```lua
+require("picker.rex-window-picker").setup({
+  picker = "fzf",
+  preview = true,
+  vim_mode = true,
+})
+```
+
+Run the config check and reload commands above. Open the picker with **Ctrl+A**
+then **w** or **Switch window** in the palette. Both `preview` and `vim_mode`
+default to `false`. With just `picker = "fzf"`, type to search and press
+**Esc** to close.
+
+| Key | Action |
+| --- | --- |
+| **j** / **k** | Move down / up in Vim navigation mode, the starting mode with `vim_mode = true`. |
+| **/** | Start fuzzy search from navigation. Type **j** and **k** as ordinary letters. |
+| **Ctrl+J** / **Ctrl+K** | Move down / up in either mode. |
+| **Esc** | Leave Vim search and keep the filter. Press again to close. |
+| **Enter** | Switch to the highlighted window. |
+| **Ctrl+U** / **Ctrl+D** | Scroll the preview up / down half a page. |
+| **Ctrl+P** | Hide or show the preview when `preview = true`. |
+
+### Requirements and limits
+
+- Tested with Rex 1.0.1 and [fzf](https://github.com/junegunn/fzf) 0.73.1.
+  The session host needs `/bin/sh` and a login shell that can find `tail`,
+  `rex` and `fzf`. For a MacBook connected to a Mac mini, install fzf on the
+  mini. The host's `rex` CLI must connect to the server running the session.
+  The overlay ignores `FZF_DEFAULT_OPTS` and `FZF_DEFAULT_OPTS_FILE`.
+- The overlay runs in the current window. Other clients viewing it can see
+  the list and preview. The switch goes to the app that opened it through
+  Rex Remote Control. Allow Remote Control in that app. A short-lived
+  `rex do` client can disconnect before the selection arrives.
+- The list records each window's focused pane before the overlay opens.
+  Highlighting a row reads that terminal's scrollback with `rex capture` and
+  pipes the last 500 lines to fzf. The plugin writes no capture files.
+  Large histories can be slow. Non-terminal panes and picker panes have no
+  preview. Reopen to refresh pane targets or a closed or moved window.
+- Window titles travel as command arguments. Other processes with permission
+  to inspect arguments can see them. The system argument size limit applies.
+
 ## Update
 
 ```sh
@@ -53,3 +100,7 @@ rex config check && rex config reload
 
 Run `lua tests/picker.lua` from the repository root. The tests use a fake Rex
 API and leave your sessions untouched.
+
+Run `sh tests/fzf.sh` for the keyboard, preview, client routing and stale
+selection tests. It starts a temporary Rex server on a private Unix socket
+with session restoration disabled and stops it on exit.

@@ -1,9 +1,12 @@
 local M = {}
+local terminal = "com.superlogical.terminal"
+local picker_label = "Rex window picker"
 
 local function window_title(session_id, window)
-  if window.label ~= "Window " .. window.window_id:sub(-8) then return window.label end
+  if not window.focused_block_id or window.label ~= "Window " .. window.window_id:sub(-8) then
+    return window.label
+  end
   local pane = { session_id = session_id, block_id = window.focused_block_id }
-  local terminal = "com.superlogical.terminal"
   local title = rex.block.call(terminal, "title", pane)
   if title and title.title and title.title ~= "" then return title.title end
 
@@ -14,23 +17,115 @@ local function window_title(session_id, window)
   return folder and (program.name .. " · " .. folder) or program.name
 end
 
-local function pick_window(ctx)
+-- The overlay outlives the action. Share this fixed Lua chunk with rex do
+-- on the session host, passing IDs as data in both cases.
+local select_script = [[
+local selection = ... or rex.args
+local sid, id = selection.sid, selection.wid
+local target = assert(rex.call("session.attach", { session_id = sid }))
+for _, window in ipairs(target.view.windows or {}) do
+  if window.window_id == id then
+    local args = { session_id = sid, window_id = id }
+    if target.client_id == selection.local_client then
+      rex.client.queue("session.select", args)
+    else
+      -- The same app has a different client ID on each Rex server.
+      assert(rex.call("client.perform", {
+        client_id = selection.client or target.client_id,
+        session_id = sid,
+        block_id = window.focused_block_id,
+        action = "session.select",
+        args = args,
+      }))
+    end
+    return
+  end
+end
+error("This tab was closed or moved. Open Switch window again.")
+]]
+local select_window = assert((loadstring or load)(select_script, "Switch window"))
+
+local overlay = [[
+unset FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE
+origin=$1 client=$2 select_script=$3 vim=$4 preview=$5
+shift 5
+pick() {
+  if [ "$vim" = true ]; then
+    set -- "$@" --no-input --header 'j/k move  / search  Esc back' \
+      --bind 'j:down,k:up,/:show-input+unbind(j,k,/)' \
+      --bind 'esc:transform:if [ "$FZF_INPUT_STATE" = enabled ]; then echo "hide-input+rebind(j,k,/)"; else echo abort; fi'
+  fi
+  if [ "$preview" = true ]; then
+    set -- "$@" --preview '[ {3} != - ] && rex --autostart=false capture -s {1} -b {3} --trim | tail -n 500' \
+      --preview-window right,55%,follow \
+      --bind 'ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up,ctrl-p:toggle-preview'
+  fi
+  fzf --layout reverse --delimiter '\t' --with-nth 4.. --accept-nth 1,2 \
+    --with-shell '/bin/sh -c' --bind 'ctrl-j:down,ctrl-k:up' "$@"
+}
+choice=$(printf '%s\n' "$@" | pick) || {
+  case $? in 1|130) exit 0;; *) sleep 2; exit 1;; esac
+}
+printf '%s\n' "$choice" | {
+  read -r sid wid || exit 1
+  rex --autostart=false do -s "$origin" -b "$REX_BLOCK" -e "$select_script" \
+    client="$client" sid="$sid" wid="$wid" || { sleep 2; exit 1; }
+}
+]]
+
+local function preview_block(window)
+  for _, layer in ipairs(window.layers or {}) do
+    for _, block in ipairs(layer.blocks or {}) do
+      if block.block_id == window.focused_block_id then
+        if block.label == picker_label or block.creator_name ~= terminal then return "-" end
+        return block.block_id
+      end
+    end
+  end
+  return "-"
+end
+
+local function open_overlay(ctx, opts, rows, origin, client)
+  assert(origin and client, "Window picker requires a focused Rex pane")
+  local command = { "/bin/sh", "-c", overlay, "rex-window-picker", ctx.session_id,
+    client, select_script, tostring(opts.vim_mode), tostring(opts.preview) }
+  for _, row in ipairs(rows) do command[#command + 1] = row end
+  assert(rex.call("session.new_layer", {
+    session_id = ctx.session_id, window_id = origin,
+    bounds = { 0.05, 0.05, 0.9, 0.9 }, focus = true,
+    layout = { block = {
+      flavor = terminal .. ".shell", label = picker_label, options = { command = command },
+    } },
+  }))
+end
+
+local function pick_window(ctx, opts)
   assert(ctx.client_id, "Window picker requires a Rex client")
   local items, sessions = {}, {}
+  local fzf = opts.picker == "fzf"
+  local origin, client
   local list = assert(rex.call("session.list"))
 
   for _, session in ipairs(list.sessions or {}) do
     local sid = session.session_id
     -- The action needs an attached session to read its terminal titles.
-    local view = assert(rex.call("session.attach", { session_id = sid })).view
-    for index, window in ipairs(view.windows or {}) do
-      items[#items + 1] = {
-        id = window.window_id,
-        title = string.format("%s / %d. %s", session.label, index, window_title(sid, window)),
-      }
-      sessions[window.window_id] = sid
+    local target = assert(rex.call("session.attach", { session_id = sid }))
+    for index, window in ipairs(target.view.windows or {}) do
+      local title = string.format("%s / %d. %s", session.label, index, window_title(sid, window))
+      if fzf then
+        if sid == ctx.session_id and ctx.block_id and window.focused_block_id == ctx.block_id then
+          origin, client = window.window_id, target.client_id
+        end
+        local block = opts.preview and preview_block(window) or "-"
+        items[#items + 1] = table.concat({ sid, window.window_id, block, (title:gsub("%c", " ")) }, "\t")
+      else
+        items[#items + 1] = { id = window.window_id, title = title }
+        sessions[window.window_id] = sid
+      end
     end
   end
+
+  if fzf then return open_overlay(ctx, opts, items, origin, client) end
 
   local id, reason, detail = rex.ui.pick{
     title = "Switch window",
@@ -42,31 +137,13 @@ local function pick_window(ctx)
     error(detail or reason)
   end
 
-  local sid = sessions[id]
-  local target = assert(rex.call("session.attach", { session_id = sid }))
-  for _, window in ipairs(target.view.windows or {}) do
-    if window.window_id == id then
-      local args = { session_id = sid, window_id = id }
-      if target.client_id == ctx.client_id then
-        rex.client.queue("session.select", args)
-      else
-        -- The same app has a different client ID on each Rex server.
-        assert(rex.call("client.perform", {
-          client_id = target.client_id,
-          session_id = sid,
-          block_id = window.focused_block_id,
-          action = "session.select",
-          args = args,
-        }))
-      end
-      return
-    end
-  end
-  error("This tab was closed or moved. Open Switch window again.")
+  select_window({ sid = assert(sessions[id]), wid = id, local_client = ctx.client_id })
 end
 
-function M.setup()
-  rex.action{ name = "rex_window_picker", title = "Switch window", run = pick_window }
+function M.setup(opts)
+  opts = opts or {}
+  rex.action{ name = "rex_window_picker", title = "Switch window",
+    run = function(ctx) return pick_window(ctx, opts) end }
   rex.bind("ctrl+a>w", "rex_window_picker")
 end
 

@@ -3,7 +3,13 @@
 Press **Ctrl+A**, then **w** to search tabs across all sessions on the current
 Rex server. Each tab appears once, even if it has several panes.
 
-![Rex window picker showing tabs from the Storefront, API, and Docs sessions](docs/window-picker.png)
+Rex's [native picker](#native-picker) is the default. Enable the
+[optional fzf overlay](#optional-fzf-overlay) for Vim keys and pane previews.
+
+![The fzf picker moves through Storefront tabs with j and k, searches for logs, previews the API log, and opens it.](docs/fzf-picker.gif)
+
+*In the demo, both Storefront and API have a Logs tab. Press **/**, type
+**logs**, then use **Ctrl+K** to preview the API tab and **Enter** to open it.*
 
 ## Install
 
@@ -29,7 +35,9 @@ rex config check && rex config reload
 If you already copied `rex-window-picker.lua` next to `init.lua`, keep
 `require("rex-window-picker").setup()` for that layout. Load the plugin only once.
 
-## Switch windows
+## Native picker
+
+![Rex window picker showing tabs from the Storefront, API, and Docs sessions](docs/window-picker.png)
 
 Press **Ctrl+A**, release it, then press **w**. You can also choose **Switch window**
 in the command palette. Type a session name or tab title, then press **Enter**

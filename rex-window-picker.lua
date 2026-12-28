@@ -83,7 +83,7 @@ pick() {
       --bind "j:down,k:up,/:show-input+unbind(j,k,/)+change-border-label( Ctrl-J/K ↓↑  Esc back  $actions )" \
       --bind "esc:change-border-label($hints)+transform:"'if [ "$FZF_INPUT_STATE" = enabled ]; then echo "hide-input+rebind(j,k,/)"; else echo abort; fi'
   fi
-  fzf --layout reverse --delimiter '\t' --with-nth 4.. --accept-nth 1,2 \
+  fzf --ansi --layout reverse --delimiter '\t' --with-nth 4.. --accept-nth 1,2 \
     --bind 'ctrl-t:transform:if [ "$FZF_MATCH_COUNT" -gt 0 ]; then echo "print(ctrl-t)+accept"; fi' \
     --bind 'ctrl-s:print(ctrl-s)+accept' --footer ' Ctrl-T +tab  Ctrl-S +session' \
     --highlight-line --pointer '▸' --gutter ' ' --list-border rounded --list-label ' Windows ' \
@@ -118,16 +118,32 @@ printf '%s\n' "$choice" | {
 }
 ]]
 
-local function preview_block(window)
+local badges = {
+  blocked = { rank = 5, mark = "!", color = 215, label = "Needs you" },
+  error = { rank = 4, mark = "×", color = 203, label = "Error" },
+  working = { rank = 3, mark = "◉", color = 75, label = "Working" },
+  done = { rank = 2, mark = "✓", color = 78, label = "Done" },
+}
+local unavailable = { rank = 1, mark = "?", color = 245, label = "Unavailable" }
+
+local function window_activity(session_id, window)
+  local badge, preview = nil, "-"
   for _, layer in ipairs(window.layers or {}) do
     for _, block in ipairs(layer.blocks or {}) do
-      if block.block_id == window.focused_block_id then
-        if block.label == picker_label or block.creator_name ~= terminal then return "-" end
-        return block.block_id
+      if block.creator_name == terminal and block.label ~= picker_label then
+        if block.block_id == window.focused_block_id then preview = block.block_id end
+        local status = rex.block.call(terminal, "program_status", {
+          session_id = session_id, block_id = block.block_id,
+        })
+        if not status and not badge then badge = unavailable end
+        for _, record in ipairs(status and status.records or {}) do
+          local candidate = badges[record.state]
+          if candidate and (not badge or candidate.rank > badge.rank) then badge = candidate end
+        end
       end
     end
   end
-  return "-"
+  return badge, preview
 end
 
 local function open_overlay(ctx, opts, rows, origin, client)
@@ -162,14 +178,17 @@ local function pick_window(ctx, opts)
     local target = assert(rex.call("session.attach", { session_id = sid }))
     for index, window in ipairs(target.view.windows or {}) do
       local title = string.format("%s / %d. %s", session.label, index, window_title(sid, window))
+      local badge, preview = window_activity(sid, window)
       if fzf then
         if sid == ctx.session_id and ctx.block_id and window.focused_block_id == ctx.block_id then
           origin, client = window.window_id, target.client_id
         end
-        local block = opts.preview and preview_block(window) or "-"
-        items[#items + 1] = table.concat({ sid, window.window_id, block, (title:gsub("%c", " ")) }, "\t")
+        local mark = badge and string.format("\027[1;38;5;232;48;5;%dm%s\027[0m", badge.color, badge.mark) or " "
+        items[#items + 1] = table.concat({ sid, window.window_id, opts.preview and preview or "-",
+          mark .. " " .. title:gsub("%c", " ") }, "\t")
       else
-        items[#items + 1] = { id = window.window_id, title = title }
+        items[#items + 1] = { id = window.window_id, title = title,
+          detail = badge and (badge.mark .. " " .. badge.label) }
         sessions[window.window_id] = sid
       end
     end

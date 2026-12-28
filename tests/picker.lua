@@ -8,6 +8,14 @@ local windows = {
 }
 local terminal_title = "Review checkout"
 local name, created
+local terminal = "com.superlogical.terminal"
+generated.layers = {
+  { blocks = { { block_id = "b1", creator_name = terminal }, { creator_name = "editor" } } },
+  { blocks = { { block_id = "other", creator_name = terminal },
+    { label = "Rex window picker", creator_name = terminal } } },
+}
+local reports = { b1 = { { state = "working" }, { state = "done" } }, other = {} }
+local expected = "◉ Working"
 
 rex = {
   action = function(spec) actions[spec.name] = spec.run end,
@@ -46,6 +54,11 @@ rex = {
   block = {
     call = function(creator, method, args)
       assert(creator == "com.superlogical.terminal")
+      if method == "program_status" then
+        assert(args.session_id == "s1" and args.block_id)
+        if not reports[args.block_id] then return nil, "block not found" end
+        return { records = reports[args.block_id] }
+      end
       assert(args.session_id == "s1" and args.block_id == "b1")
       if method == "title" then return { title = terminal_title } end
       assert(method == "process")
@@ -58,6 +71,8 @@ rex = {
       assert(#items == 5)
       local title = terminal_title ~= "" and terminal_title or "zsh · store"
       assert(items[1].title == "Alpha / 1. " .. title)
+      assert(items[1].detail == expected, tostring(items[1].detail))
+      assert(not items[2].detail and not items[3].detail)
       assert(items[2].title == "Alpha / 2. Logs")
       assert(items[3].title == "Beta / 1. Logs")
       assert(items[4].title == "New tab in current session")
@@ -85,6 +100,18 @@ require("rex-window-picker").setup()
 local run = assert(actions[bindings["ctrl+a>w"]])
 run({ client_id = "a" })
 assert(not request, "cancel must not switch windows")
+
+reports.other, expected = { { state = "error" } }, "× Error"
+run({ client_id = "a" })
+reports.other[2], expected = { state = "blocked", kind = "question" }, "! Needs you"
+run({ client_id = "a" })
+reports.b1, reports.other, expected = { { state = "done" } }, {}, "✓ Done"
+run({ client_id = "a" })
+reports.b1, expected = { { state = "idle" }, { state = "future" } }, nil
+run({ client_id = "a" })
+reports.other, expected = nil, "? Unavailable"
+run({ client_id = "a" })
+reports.other, expected = {}, nil
 
 choice = 3
 run({ client_id = "macbook-connection", server = "mini", session_id = "s1", block_id = "b1" })

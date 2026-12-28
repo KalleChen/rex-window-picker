@@ -37,6 +37,24 @@ rex config check && rex config reload
 If you already copied `rex-window-picker.lua` next to `init.lua`, keep
 `require("rex-window-picker").setup()` for that layout. Load the plugin only once.
 
+## Tab activity
+
+Both pickers check all terminal panes when you open the list. If a tab has
+several [program reports](https://www.superlogical.com/rex/docs/build/program-status),
+the first matching status in this table wins. The preview still shows the focused pane.
+
+| fzf marker | Native picker | Meaning |
+| --- | --- | --- |
+| Orange `!` | Needs you | A program needs approval, an answer, or a login. |
+| Red `×` | Error | A program failed. |
+| Blue `◉` | Working | A program is running. |
+| Green `✓` | Done | A program reported completion. |
+| Gray `?` | Unavailable | Rex couldn't read a pane's status. |
+
+Idle tabs and tabs without reports have no marker. **Done** can remain visible
+after you visit a tab. The picker can't read the Rex app's unread flag.
+Reopen the picker to refresh the list.
+
 ## Create a tab or session
 
 Open the picker with **Ctrl+A**, then **w**.

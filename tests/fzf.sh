@@ -9,8 +9,12 @@ pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf "$dir"' EXIT
 while [ ! -S "$dir/server.sock" ]; do kill -0 "$pid"; sleep .05; done
 
-sid=$(rex --autostart=false new Alpha --window First --shell=none -- sh -c 'echo FIRST_PANE 1234567890123456789012345678901234567890 WRAP_END; sleep 60')
-rex --autostart=false new Beta --window 'jk $(echo UNSAFE)' --shell=none -- sh -c 'seq 1 100; echo LAST_LINE; sleep 60'
+sid=$(rex --autostart=false new Alpha --window First --shell=none -- sh -c '
+  printf "\033]7501;state=working\007"
+  echo FIRST_PANE 1234567890123456789012345678901234567890 WRAP_END; sleep 60')
+rex --autostart=false new Beta --window 'jk $(echo UNSAFE)' --shell=none -- sh -c '
+  printf "\033]7501;state=blocked:kind=question\007"
+  seq 1 100; echo LAST_LINE; sleep 60'
 rex --autostart=false do -s "$sid" -b shell - <<'LUA'
 package.path = os.getenv("PWD") .. "/?.lua"
 local run, picker
@@ -64,8 +68,11 @@ check(nil, "WRAP_END")
 check(nil, " Windows ")
 check(nil, "Ctrl-T +tab  Ctrl-S +session")
 check(nil, " Preview ")
-check(nil, "▸ Alpha / 1. First")
-check(nil, "\027[48;2;129;217;200mAlpha / 1. First  ", nil, "vt")
+check(nil, "▸ ◉ Alpha / 1. First")
+check(nil, "! Beta / 1. jk")
+check(nil, "\027[48;5;75m◉", nil, "vt")
+check(nil, "\027[48;2;129;217;200m Alpha / 1. First  ", nil, "vt")
+check(nil, "\027[48;5;215m!", nil, "vt")
 check(nil, "j/k ↓↑  / search  Esc close  Enter switch  Ctrl-P preview  Ctrl-U/D scroll")
 check("j", "LAST_LINE")
 check(nil, "jk $(echo UNSAFE)", "/101")

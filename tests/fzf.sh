@@ -33,7 +33,16 @@ rex.call = function(method, args)
 end
 require("rex-window-picker").setup({picker = "fzf", preview = true, vim_mode = true})
 local function open()
+  local remote_call, block_call = rex.call, rex.block.call
+  local requests = 0
+  rex.call = function(method, args)
+    requests = requests + 1
+    return remote_call(method, args)
+  end
+  rex.block.call = function() error("Pane queries must run on the session host") end
   run({session_id = rex.session_id, block_id = rex.block_id, client_id = "macbook"})
+  rex.call, rex.block.call = remote_call, block_call
+  assert(requests <= 2, "Opening fzf should only need the origin session and overlay")
 end
 local function wait_closed()
   for _ = 1, 40 do

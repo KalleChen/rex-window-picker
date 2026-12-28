@@ -134,13 +134,14 @@ at the bottom changes when you switch between navigation and search.
   the list and preview. The switch goes to the app that opened it through
   Rex Remote Control. Allow Remote Control in that app. A short-lived
   `rex do` client can disconnect before the selection arrives.
-- The list records each window's focused pane before the overlay opens.
+- The overlay builds the list on the session host. This avoids a network
+  round trip for each pane when you open the picker from another device.
+- The preview shows each window's focused pane. For the current window,
+  it shows the pane you opened the picker from.
   Highlighting a row reads that terminal's scrollback with `rex capture` and
   pipes the last 500 lines to fzf. The plugin writes no capture files.
   Large histories can be slow. Non-terminal panes and picker panes have no
   preview. Reopen to refresh pane targets or a closed or moved window.
-- Window titles travel as command arguments. Other processes with permission
-  to inspect arguments can see them. The system argument size limit applies.
 
 ## Update
 

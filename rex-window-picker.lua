@@ -1,21 +1,4 @@
 local M = {}
-local terminal = "com.superlogical.terminal"
-local picker_label = "Rex window picker"
-
-local function window_title(session_id, window)
-  if not window.focused_block_id or window.label ~= "Window " .. window.window_id:sub(-8) then
-    return window.label
-  end
-  local pane = { session_id = session_id, block_id = window.focused_block_id }
-  local title = rex.block.call(terminal, "title", pane)
-  if title and title.title and title.title ~= "" then return title.title end
-
-  local process = rex.block.call(terminal, "process", pane)
-  local program = process and (process.foreground or process.child)
-  if not program or not program.name then return window.label end
-  local folder = (program.cwd or ""):match("([^/]+)/?$")
-  return folder and (program.name .. " · " .. folder) or program.name
-end
 
 -- The overlay outlives the action. Share this fixed Lua chunk with rex do
 -- on the session host, passing IDs as data in both cases.
@@ -67,7 +50,9 @@ local select_window = assert((loadstring or load)(select_script, "Switch window"
 local overlay = [[
 unset FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE
 origin=$1 client=$2 select_script=$3 vim=$4 preview=$5
-shift 5
+list_script=$6 source_pane=$7
+rows=$(rex --autostart=false do -s "$origin" -b "$REX_BLOCK" -e "$list_script" \
+  source="$source_pane" preview="$preview") || { sleep 2; exit 1; }
 pick() {
   actions='Enter switch'
   if [ "$preview" = true ]; then
@@ -92,7 +77,7 @@ pick() {
     --color 'border:#546a80,label:#81d9c8,prompt:#81d9c8' \
     --with-shell '/bin/sh -c' --bind 'ctrl-j:down,ctrl-k:up' "$@"
 }
-choice=$(printf '%s\n' "$@" | pick) || {
+choice=$(printf '%s\n' "$rows" | pick) || {
   case $? in 1) ;; 130) exit 0;; *) sleep 2; exit 1;; esac
 }
 printf '%s\n' "$choice" | {
@@ -117,6 +102,25 @@ printf '%s\n' "$choice" | {
     client="$client" "$@" || { sleep 2; exit 1; }
 }
 ]]
+
+local list_script = [[
+local terminal = "com.superlogical.terminal"
+local picker_label = "Rex window picker"
+
+local function window_title(session_id, window)
+  if not window.focused_block_id or window.label ~= "Window " .. window.window_id:sub(-8) then
+    return window.label
+  end
+  local pane = { session_id = session_id, block_id = window.focused_block_id }
+  local title = rex.block.call(terminal, "title", pane)
+  if title and title.title and title.title ~= "" then return title.title end
+
+  local process = rex.block.call(terminal, "process", pane)
+  local program = process and (process.foreground or process.child)
+  if not program or not program.name then return window.label end
+  local folder = (program.cwd or ""):match("([^/]+)/?$")
+  return folder and (program.name .. " · " .. folder) or program.name
+end
 
 local badges = {
   blocked = { rank = 5, mark = "!", color = 215, label = "Needs you" },
@@ -146,16 +150,51 @@ local function window_activity(session_id, window)
   return badge, preview
 end
 
-local function open_overlay(ctx, opts, rows, origin, client)
-  assert(origin and client, "Window picker requires a focused Rex pane")
+local opts = ... or rex.args
+local items, sessions = {}, {}
+local list = assert(rex.call("session.list"))
+for _, session in ipairs(list.sessions or {}) do
+  local sid = session.session_id
+  local target = assert(rex.call("session.attach", { session_id = sid }))
+  for index, window in ipairs(target.view.windows or {}) do
+    -- The overlay has taken focus since the shortcut was pressed.
+    if opts.source and window.focused_block_id == rex.block_id then
+      window.focused_block_id = opts.source
+    end
+    local title = string.format("%s / %d. %s", session.label, index, window_title(sid, window))
+    local badge, preview = window_activity(sid, window)
+    if opts.source then
+      local mark = badge and string.format("\027[1;38;5;232;48;5;%dm%s\027[0m", badge.color, badge.mark) or " "
+      io.write(sid, "\t", window.window_id, "\t", opts.preview and preview or "-", "\t",
+        mark, " ", (title:gsub("%c", " ")), "\n")
+    else
+      items[#items + 1] = { id = window.window_id, title = title,
+        detail = badge and (badge.mark .. " " .. badge.label) }
+      sessions[window.window_id] = sid
+    end
+  end
+end
+if not opts.source then return items, sessions end
+]]
+local list_windows = assert((loadstring or load)(list_script, "List windows"))
+
+local function open_overlay(ctx, opts)
+  local target = assert(rex.call("session.attach", { session_id = ctx.session_id }))
+  local origin
+  for _, window in ipairs(target.view.windows or {}) do
+    if ctx.block_id and window.focused_block_id == ctx.block_id then
+      origin = window.window_id
+      break
+    end
+  end
+  assert(origin and target.client_id, "Window picker requires a focused Rex pane")
   local command = { "/bin/sh", "-c", overlay, "rex-window-picker", ctx.session_id,
-    client, select_script, tostring(opts.vim_mode), tostring(opts.preview) }
-  for _, row in ipairs(rows) do command[#command + 1] = row end
+    target.client_id, select_script, tostring(opts.vim_mode), tostring(opts.preview), list_script, ctx.block_id }
   assert(rex.call("session.new_layer", {
     session_id = ctx.session_id, window_id = origin,
     bounds = { 0.05, 0.05, 0.9, 0.9 }, focus = true,
     layout = { block = {
-      flavor = terminal .. ".shell", label = picker_label, options = { command = command },
+      flavor = "com.superlogical.terminal.shell", label = "Rex window picker", options = { command = command },
     } },
   }))
 end
@@ -167,35 +206,9 @@ end
 
 local function pick_window(ctx, opts)
   assert(ctx.client_id, "Window picker requires a Rex client")
-  local items, sessions = {}, {}
-  local fzf = opts.picker == "fzf"
-  local origin, client
-  local list = assert(rex.call("session.list"))
+  if opts.picker == "fzf" then return open_overlay(ctx, opts) end
 
-  for _, session in ipairs(list.sessions or {}) do
-    local sid = session.session_id
-    -- The action needs an attached session to read its terminal titles.
-    local target = assert(rex.call("session.attach", { session_id = sid }))
-    for index, window in ipairs(target.view.windows or {}) do
-      local title = string.format("%s / %d. %s", session.label, index, window_title(sid, window))
-      local badge, preview = window_activity(sid, window)
-      if fzf then
-        if sid == ctx.session_id and ctx.block_id and window.focused_block_id == ctx.block_id then
-          origin, client = window.window_id, target.client_id
-        end
-        local mark = badge and string.format("\027[1;38;5;232;48;5;%dm%s\027[0m", badge.color, badge.mark) or " "
-        items[#items + 1] = table.concat({ sid, window.window_id, opts.preview and preview or "-",
-          mark .. " " .. title:gsub("%c", " ") }, "\t")
-      else
-        items[#items + 1] = { id = window.window_id, title = title,
-          detail = badge and (badge.mark .. " " .. badge.label) }
-        sessions[window.window_id] = sid
-      end
-    end
-  end
-
-  if fzf then return open_overlay(ctx, opts, items, origin, client) end
-
+  local items, sessions = list_windows({})
   if #items + 2 <= 2000 then
     items[#items + 1] = { id = "tab", title = "New tab in current session", icon = "plus" }
     items[#items + 1] = { id = "session", title = "New session", icon = "plus" }

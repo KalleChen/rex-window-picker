@@ -53,13 +53,16 @@ local function check(keys, text, absent, format)
     local screen = assert(rex.block.call(terminal, "format", pane)).content
     if screen:find(text, 1, true) and not (absent and screen:find(absent, 1, true)) then return end
   end
-  error("Expected " .. text .. " after " .. tostring(keys))
+  pane.format = "text"
+  error("Expected " .. text .. " after " .. tostring(keys) .. "\n" ..
+    assert(rex.block.call(terminal, "format", pane)).content)
 end
 
 open()
 check(nil, "FIRST_PANE")
 check(nil, "WRAP_END")
 check(nil, " Windows ")
+check(nil, "Ctrl-T +tab  Ctrl-S +session")
 check(nil, " Preview ")
 check(nil, "▸ Alpha / 1. First")
 check(nil, "\027[48;2;129;217;200mAlpha / 1. First  ", nil, "vt")
@@ -94,8 +97,57 @@ assert(event.block_id == view.windows[1].focused_block_id)
 assert(call("client.reply", {call_id = event.call_id, result = {}}))
 wait_closed()
 
+open()
+check(nil, "FIRST_PANE")
+check("j", "LAST_LINE")
+check("\020", "New tab >")
+check("Build $(echo UNSAFE)\r")
+local tab = assert(rex.wait("client_perform_requested", nil, 3))
+assert(tab.action == "session.select" and tab.args.session_id == event.args.session_id,
+  "Ctrl-T should create in highlighted Beta")
+assert(#rex.session.view{}.windows == 1, "Alpha should be unchanged")
+local beta = assert(call("session.attach", {session_id = event.args.session_id})).view
+assert(#beta.windows == 2)
+local created = beta.windows[2]
+assert(created.label == "Build $(echo UNSAFE)" and created.window_id == tab.args.window_id)
+assert(created.focused_block_id == tab.block_id)
+assert(call("client.reply", {call_id = tab.call_id, result = {}}))
+wait_closed()
+
 -- Plain fzf accepts text immediately. A moved window must not be selected.
 require("rex-window-picker").setup({picker = "fzf"})
+open()
+check(nil, "First")
+check("Beta", "Beta", "First")
+check("\020", "New tab >")
+check("cancel\027")
+wait_closed()
+assert(#call("session.attach", {session_id = event.args.session_id}).view.windows == 2)
+assert(#rex.session.view{}.windows == 1)
+
+open()
+check(nil, "First")
+check("\019", "New session >")
+check("cancel\027")
+wait_closed()
+assert(#call("session.list").sessions == 2)
+
+open()
+check(nil, "First")
+check("zzzzzz", "0/", "First")
+check("\020")
+check("x", "> zzzzzzx", "New tab >")
+check("\019", "New session >")
+check("0012\r")
+local session = assert(rex.wait("client_perform_requested", nil, 3))
+assert(session.action == "session.select")
+local new_view = assert(call("session.attach", {session_id = session.args.session_id})).view
+assert(new_view.label == "0012" and #new_view.windows == 1)
+assert(new_view.windows[1].window_id == session.args.window_id)
+assert(new_view.windows[1].focused_block_id == session.block_id)
+assert(call("client.reply", {call_id = session.call_id, result = {}}))
+wait_closed()
+
 open()
 check(nil, "First", "FIRST_PANE")
 check(nil, "Ctrl-J/K ↓↑  Esc close  Enter switch", "Ctrl-P")

@@ -7,6 +7,7 @@ local windows = {
   s2 = { { window_id = "w3", label = "Logs", focused_block_id = "b3" } },
 }
 local terminal_title = "Review checkout"
+local name, created
 
 rex = {
   action = function(spec) actions[spec.name] = spec.run end,
@@ -20,6 +21,18 @@ rex = {
     end
     if method == "session.attach" then
       return { client_id = connection, view = { windows = windows[args.session_id] } }
+    end
+    if method == "session.create" then
+      assert(not created and args.initial_windows[1].layout.block.flavor == "com.superlogical.terminal.shell")
+      created = args
+      windows.s3 = { { window_id = "w4" } }
+      return { session_id = "s3", initial_windows = windows.s3 }
+    end
+    if method == "session.new_window" then
+      assert(not created and args.session_id == "s1" and args.focus == false)
+      created = args
+      windows.s1[3] = { window_id = "w5" }
+      return windows.s1[3]
     end
     if method == "client.perform" then
       assert(not request and args.action == "session.select")
@@ -42,14 +55,21 @@ rex = {
   ui = {
     pick = function(prompt)
       local items = prompt.items
-      assert(#items == 3)
+      assert(#items == 5)
       local title = terminal_title ~= "" and terminal_title or "zsh · store"
       assert(items[1].title == "Alpha / 1. " .. title)
       assert(items[2].title == "Alpha / 2. Logs")
       assert(items[3].title == "Beta / 1. Logs")
+      assert(items[4].title == "New tab in current session")
+      assert(items[5].title == "New session")
       if not choice then return nil, "cancelled" end
       if close_on_pick then windows.s1 = {} end
       return items[choice].id
+    end,
+    input = function(prompt)
+      assert(prompt.title == (choice == 4 and "New tab" or "New session"))
+      if not name then return nil, "cancelled" end
+      return name
     end,
   },
   client = {
@@ -80,6 +100,19 @@ assert(request.session_id == "s1" and request.window_id == generated.window_id)
 connection, request, queued = "local-app", nil, nil
 run({ client_id = "local-app" })
 assert(queued and request.window_id == generated.window_id)
+
+local ctx = { client_id = connection, session_id = "s1", block_id = "b1" }
+choice, request = 5, nil
+run(ctx)
+assert(not created and not request, "cancelling the name must have no side effects")
+name = "新專案"
+run(ctx)
+assert(created.label == name and request.session_id == "s3" and request.window_id == "w4")
+
+choice, name, created, request = 4, "", nil, nil
+run(ctx)
+assert(created.window_label == nil and request.session_id == "s1" and request.window_id == "w5")
+windows.s1[3], choice = nil, 1
 
 close_on_pick, request = true, nil
 local ok, message = pcall(run, { client_id = "a" })

@@ -1,7 +1,8 @@
 # Rex Window Picker
 
 Press **Ctrl+A**, then **w** to search tabs across all sessions on the current
-Rex server. Each tab appears once, even if it has several panes.
+Rex server. You can also create a tab or session and switch to it.
+Each tab appears once, even if it has several panes.
 
 Rex's [native picker](#native-picker) is the default. Enable the
 [optional fzf overlay](#optional-fzf-overlay) for Vim keys and pane previews.
@@ -36,6 +37,25 @@ rex config check && rex config reload
 If you already copied `rex-window-picker.lua` next to `init.lua`, keep
 `require("rex-window-picker").setup()` for that layout. Load the plugin only once.
 
+## Create a tab or session
+
+Open the picker with **Ctrl+A**, then **w**.
+
+| Action | Native picker | fzf |
+| --- | --- | --- |
+| Add a shell tab | Choose **New tab in current session** | Highlight a tab in the destination session and press **Ctrl+T** |
+| Start a session with one shell tab | Search for **New session** and press **Enter** | **Ctrl+S** |
+
+Type a name or leave it blank for Rex to choose one. Press **Enter** to
+create and switch, or **Esc** to cancel.
+
+For example, open fzf in `Storefront`, highlight `API / 2. Logs`, and press
+**Ctrl+T** to add a tab to `API`. If no rows match, **Ctrl+T** keeps the
+search open. **Ctrl+S** still works.
+
+If the switch fails, reopen the picker and look for the new tab before
+creating another one.
+
 ## Native picker
 
 ![Rex window picker showing tabs from the Storefront, API, and Docs sessions](docs/window-picker.png)
@@ -50,6 +70,7 @@ For example, searching for `Logs` matches both `Storefront / 3. Logs` and
 Rex can show the [native picker](https://www.superlogical.com/rex/docs/customize/custom-ui)
 on multiple connected devices. The first response wins. Only the device that
 opened the picker receives the switch command. Rex limits the list to 2,000 items.
+With 1,999 or 2,000 tabs, the picker hides both creation options to keep every tab visible.
 
 ## Optional fzf overlay
 
@@ -79,6 +100,8 @@ at the bottom changes when you switch between navigation and search.
 | **Ctrl+J** / **Ctrl+K** | Move down / up in either mode. |
 | **Esc** | Leave Vim search and keep the filter. Press again to close. |
 | **Enter** | Switch to the highlighted window. |
+| **Ctrl+T** | Create a tab in the highlighted row's session. |
+| **Ctrl+S** | Create a session. |
 | **Ctrl+U** / **Ctrl+D** | Scroll the preview up / down half a page. |
 | **Ctrl+P** | Hide or show the preview when `preview = true`. |
 
@@ -113,6 +136,6 @@ rex config check && rex config reload
 Run `lua tests/picker.lua` from the repository root. The tests use a fake Rex
 API and leave your sessions untouched.
 
-Run `sh tests/fzf.sh` for the keyboard, preview, client routing and stale
+Run `sh tests/fzf.sh` for the keyboard, preview, creation, client routing and stale
 selection tests. It starts a temporary Rex server on a private Unix socket
 with session restoration disabled and stops it on exit.

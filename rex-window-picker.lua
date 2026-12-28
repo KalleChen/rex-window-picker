@@ -22,6 +22,25 @@ end
 local select_script = [[
 local selection = ... or rex.args
 local sid, id = selection.sid, selection.wid
+if selection.create then
+  local label = selection.label or os.getenv("REX_PICKER_LABEL")
+  if label == "" then label = nil end
+  local layout = { block = { flavor = "com.superlogical.terminal.shell" } }
+  if selection.create == "session" then
+    local session = assert(rex.call("session.create", {
+      label = label, initial_windows = { { layout = layout } },
+    }))
+    sid, id = session.session_id, session.initial_windows[1].window_id
+  else
+    if sid ~= rex.session_id then
+      assert(rex.call("session.attach", { session_id = sid }))
+    end
+    local window = assert(rex.call("session.new_window", {
+      session_id = sid, window_label = label, layout = layout, focus = false,
+    }))
+    id = window.window_id
+  end
+end
 local target = assert(rex.call("session.attach", { session_id = sid }))
 for _, window in ipairs(target.view.windows or {}) do
   if window.window_id == id then
@@ -65,6 +84,8 @@ pick() {
       --bind "esc:change-border-label($hints)+transform:"'if [ "$FZF_INPUT_STATE" = enabled ]; then echo "hide-input+rebind(j,k,/)"; else echo abort; fi'
   fi
   fzf --layout reverse --delimiter '\t' --with-nth 4.. --accept-nth 1,2 \
+    --bind 'ctrl-t:transform:if [ "$FZF_MATCH_COUNT" -gt 0 ]; then echo "print(ctrl-t)+accept"; fi' \
+    --bind 'ctrl-s:print(ctrl-s)+accept' --footer ' Ctrl-T +tab  Ctrl-S +session' \
     --highlight-line --pointer '▸' --gutter ' ' --list-border rounded --list-label ' Windows ' \
     --border bottom --border-label "$hints" --border-label-pos 0:bottom \
     --color 'dark,bg+:#81d9c8,fg+:#10151d:bold,pointer:#10151d,hl:#81d9c8,hl+:#254b70:underline' \
@@ -72,12 +93,28 @@ pick() {
     --with-shell '/bin/sh -c' --bind 'ctrl-j:down,ctrl-k:up' "$@"
 }
 choice=$(printf '%s\n' "$@" | pick) || {
-  case $? in 1|130) exit 0;; *) sleep 2; exit 1;; esac
+  case $? in 1) ;; 130) exit 0;; *) sleep 2; exit 1;; esac
 }
 printf '%s\n' "$choice" | {
-  read -r sid wid || exit 1
+  read -r first wid
+  case "$first" in
+    ctrl-t) kind=tab; read -r sid wid || exit 1 ;;
+    ctrl-s) kind=session; sid=$origin ;;
+    '') exit 0 ;;
+    *) kind=; set -- sid="$first" wid="$wid" ;;
+  esac
+  if [ -n "$kind" ]; then
+    label=$(fzf --layout reverse --prompt "New $kind > " --no-info \
+      --header 'Enter create  Esc cancel  Leave blank for a default name' \
+      --bind 'enter:print-query' </dev/null) || {
+      case $? in 130) exit 0;; *) sleep 2; exit 1;; esac
+    }
+    # rex do infers types for key=value arguments. Keep numeric names as text.
+    export REX_PICKER_LABEL="$label"
+    set -- sid="$sid" create="$kind"
+  fi
   rex --autostart=false do -s "$origin" -b "$REX_BLOCK" -e "$select_script" \
-    client="$client" sid="$sid" wid="$wid" || { sleep 2; exit 1; }
+    client="$client" "$@" || { sleep 2; exit 1; }
 }
 ]]
 
@@ -105,6 +142,11 @@ local function open_overlay(ctx, opts, rows, origin, client)
       flavor = terminal .. ".shell", label = picker_label, options = { command = command },
     } },
   }))
+end
+
+local function answer(value, reason, detail)
+  if not value and reason ~= "cancelled" then error(detail or reason) end
+  return value
 end
 
 local function pick_window(ctx, opts)
@@ -135,16 +177,24 @@ local function pick_window(ctx, opts)
 
   if fzf then return open_overlay(ctx, opts, items, origin, client) end
 
-  local id, reason, detail = rex.ui.pick{
+  if #items + 2 <= 2000 then
+    items[#items + 1] = { id = "tab", title = "New tab in current session", icon = "plus" }
+    items[#items + 1] = { id = "session", title = "New session", icon = "plus" }
+  end
+  local id = answer(rex.ui.pick{
     title = "Switch window",
     placeholder = "Search sessions and tabs",
     items = items,
-  }
-  if not id then
-    if reason == "cancelled" then return end
-    error(detail or reason)
-  end
+  })
+  if not id then return end
 
+  if id == "tab" or id == "session" then
+    local label = answer(rex.ui.input{
+      title = "New " .. id, placeholder = "Leave blank for a default name", confirm = "Create",
+    })
+    if not label then return end
+    return select_window({ sid = ctx.session_id, create = id, label = label, local_client = ctx.client_id })
+  end
   select_window({ sid = assert(sessions[id]), wid = id, local_client = ctx.client_id })
 end
 

@@ -47,19 +47,105 @@ error("This tab was closed or moved. Open Switch window again.")
 ]]
 local select_window = assert((loadstring or load)(select_script, "Switch window"))
 
+-- One fzf preview process owns both frames. Moving to another row cancels it.
+local git_preview = [[
+local process = rex.block.call("com.superlogical.terminal", "process", {
+  session_id = rex.session_id, block_id = rex.block_id,
+})
+local cwd = process and ((process.foreground or {}).cwd or (process.child or {}).cwd)
+if rex.args.probe then
+  local repo = cwd and cwd ~= "" and rex.exec({ "git", "rev-parse", "--show-toplevel" },
+    { cwd = cwd, timeout = 2 })
+  print(repo and repo.ok and "change-preview-window(~4)" or "change-preview-window(~0)")
+  return
+end
+local screen = io.read("*a")
+if not cwd or cwd == "" then io.write(screen); return end
+local status = rex.exec({ "git", "--no-optional-locks", "status", "--porcelain=v2", "--branch" },
+  { cwd = cwd, timeout = 3 })
+if not status or not status.ok then io.write(screen); return end
+
+local branch = status.stdout:match("# branch%.head ([^\n]+)")
+local ahead, behind = status.stdout:match("# branch%.ab %+(%d+) %-(%d+)")
+local staged, modified, new, conflicts = 0, 0, 0, 0
+for line in status.stdout:gmatch("[^\n]+") do
+  local kind = line:sub(1, 1)
+  if kind == "1" or kind == "2" then
+    if line:sub(3, 3) ~= "." then staged = staged + 1 end
+    if line:sub(4, 4) ~= "." then modified = modified + 1 end
+  elseif kind == "?" then new = new + 1
+  elseif kind == "u" then conflicts = conflicts + 1 end
+end
+local changes = {}
+local function count(n, label)
+  if n > 0 then changes[#changes + 1] = n .. " " .. label end
+end
+count(staged, "staged")
+count(modified, "modified")
+count(new, "new")
+count(conflicts, "conflicts")
+local git = "Git  " .. branch .. (ahead and ("  ↑" .. ahead .. " ↓" .. behind) or "")
+local summary = #changes == 0 and "Clean" or table.concat(changes, " · ")
+local function display(pr, review)
+  io.write(git, "\n", summary, "\n", pr, "\n", review or "", "\n", screen)
+  io.flush()
+end
+if branch == "(detached)" or status.stdout:find("# branch.oid (initial)", 1, true) then
+  display("PR   —")
+  return
+end
+display("PR   Loading…")
+rex.sleep(0.2)
+local result = rex.exec({ "gh", "pr", "view", "--json",
+  "number,headRefName,state,isDraft,reviewDecision,reviewRequests" }, {
+  cwd = cwd, timeout = 5, env = { GH_PROMPT_DISABLED = "1", GH_NO_UPDATE_NOTIFIER = "1", LC_ALL = "C" },
+})
+local pr = result and result.ok and rex.json.decode(result.stdout)
+-- fzf clears the previous frame on CSI 2 J, keeping the same captured output.
+io.write("\027[2J")
+if not pr or pr.headRefName ~= branch then
+  local missing = result and (result.stderr or ""):find("no pull requests found", 1, true)
+  display(missing and "PR   None" or "PR   Unavailable")
+  return
+end
+local state = pr.state == "OPEN" and pr.isDraft and "DRAFT" or pr.state
+local decisions = { APPROVED = "Approved", CHANGES_REQUESTED = "Changes requested",
+  REVIEW_REQUIRED = "Review required" }
+local reviewers = {}
+for _, request in ipairs(pr.reviewRequests or {}) do
+  reviewers[#reviewers + 1] = request.login and ("@" .. request.login) or request.name
+end
+local review = decisions[pr.reviewDecision] or ""
+if #reviewers > 0 then
+  review = (review == "" and "Requested" or review .. " · Requested") .. " " .. table.concat(reviewers, ", ")
+end
+display("PR   #" .. pr.number .. " " .. state, review:gsub("%c", " "))
+]]
+
 local overlay = [[
 unset FZF_DEFAULT_OPTS FZF_DEFAULT_OPTS_FILE
 origin=$1 client=$2 select_script=$3 vim=$4 preview=$5
 list_script=$6 source_pane=$7
+export REX_PICKER_GIT="$8"
 rows=$(rex --autostart=false do -s "$origin" -b "$REX_BLOCK" -e "$list_script" \
   source="$source_pane" preview="$preview") || { sleep 2; exit 1; }
 pick() {
   actions='Enter switch'
   if [ "$preview" = true ]; then
     actions="$actions  Ctrl-P preview  Ctrl-U/D scroll"
-    set -- "$@" --preview '[ {3} != - ] && rex --autostart=false capture -s {1} -b {3} --trim | tail -n 500' \
+    command='[ {3} != - ] && rex --autostart=false capture -s {1} -b {3} --trim | tail -n 500'
+    toggle=toggle-preview
+    if [ -n "$REX_PICKER_GIT" ]; then
+      command="$command"' | rex --autostart=false do -s {1} -b {3} -e "$REX_PICKER_GIT"'
+      # A static ~4 would pin four old scrollback lines outside a worktree.
+      toggle='toggle-preview+trigger(focus)'
+      set -- "$@" --bind 'focus:bg-cancel+bg-transform:if [ {3} != - ] && [ -n "$FZF_PREVIEW_LINES" ]; then
+        rex --autostart=false do -s {1} -b {3} -e "$REX_PICKER_GIT" probe=true
+      fi'
+    fi
+    set -- "$@" --preview "$command" \
       --preview-window right,50%,follow,wrap,noinfo,border-rounded --preview-label ' Preview ' \
-      --bind 'ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up,ctrl-p:toggle-preview'
+      --bind "ctrl-d:preview-half-page-down,ctrl-u:preview-half-page-up,ctrl-p:$toggle"
   fi
   hints=" Ctrl-J/K ↓↑  Esc close  $actions "
   if [ "$vim" = true ]; then
@@ -189,7 +275,8 @@ local function open_overlay(ctx, opts)
   end
   assert(origin and target.client_id, "Window picker requires a focused Rex pane")
   local command = { "/bin/sh", "-c", overlay, "rex-window-picker", ctx.session_id,
-    target.client_id, select_script, tostring(opts.vim_mode), tostring(opts.preview), list_script, ctx.block_id }
+    target.client_id, select_script, tostring(opts.vim_mode), tostring(opts.preview), list_script, ctx.block_id,
+    opts.preview and opts.git_preview and git_preview or "" }
   assert(rex.call("session.new_layer", {
     session_id = ctx.session_id, window_id = origin,
     bounds = { 0.05, 0.05, 0.9, 0.9 }, focus = true,

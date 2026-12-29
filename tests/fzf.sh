@@ -9,15 +9,43 @@ pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf "$dir"' EXIT
 while [ ! -S "$dir/server.sock" ]; do kill -0 "$pid"; sleep .05; done
 
-sid=$(rex --autostart=false new Alpha --window First --shell=none -- sh -c '
+repo="$dir/first ' checkout"
+git init -q -b feature "$repo"
+git -C "$repo" -c user.name=Test -c user.email=test@example.invalid -c commit.gpgsign=false commit -qm base --allow-empty
+git -C "$repo" worktree add -q -b second "$dir/second"
+git -C "$repo" branch --set-upstream-to=second >/dev/null
+echo staged > "$repo/file"
+git -C "$repo" add file
+echo modified >> "$repo/file"
+touch "$repo/new"
+cat > "$dir/gh" <<'SH'
+#!/bin/sh
+set -eu
+case "$(git branch --show-current)" in
+  feature)
+    touch "$(dirname "$0")/requested"
+    sleep .5
+    echo '{"number":42,"headRefName":"feature","state":"OPEN","reviewDecision":"REVIEW_REQUIRED","reviewRequests":[{"login":"alex"}]}' ;;
+  second)
+    echo '{"number":99,"headRefName":"second","state":"MERGED","reviewDecision":"APPROVED","reviewRequests":[]}' ;;
+  missing) echo 'no pull requests found for branch "missing"' >&2; exit 1 ;;
+  offline) echo 'error connecting to api.github.com' >&2; exit 1 ;;
+  draft) echo '{"number":43,"headRefName":"draft","state":"OPEN","isDraft":true,"reviewRequests":[{"name":"Team"}]}' ;;
+  closed) echo '{"number":44,"headRefName":"closed","state":"CLOSED","reviewDecision":"CHANGES_REQUESTED"}' ;;
+esac
+SH
+chmod +x "$dir/gh"
+export PICKER_TEST_DIR="$dir"
+sid=$(rex --autostart=false new Alpha --window First --cwd "$repo" --shell=none -- sh -c '
   printf "\033]7501;state=working\007"
   echo FIRST_PANE 1234567890123456789012345678901234567890 WRAP_END; sleep 60')
-rex --autostart=false new Beta --window 'jk $(echo UNSAFE)' --shell=none -- sh -c '
+rex --autostart=false new Beta --window 'jk $(echo UNSAFE)' --cwd "$dir/second" --shell=none -- sh -c '
   printf "\033]7501;state=blocked:kind=question\007"
   seq 1 100; echo LAST_LINE; sleep 60'
 rex --autostart=false do -s "$sid" -b shell - <<'LUA'
 package.path = os.getenv("PWD") .. "/?.lua"
 local run, picker
+local dir = assert(os.getenv("PICKER_TEST_DIR"))
 local call = rex.call
 rex.action = function(spec) run = spec.run end
 rex.bind = function() end
@@ -25,6 +53,7 @@ rex.call = function(method, args)
   if method ~= "session.new_layer" then return call(method, args) end
   -- Rex drops REX_SERVER when starting a terminal on a non-default socket.
   local command = args.layout.block.options.command
+  table.insert(command, 1, "PATH=" .. dir .. ":" .. os.getenv("PATH"))
   table.insert(command, 1, "REX_SERVER=" .. assert(os.getenv("REX_SERVER")))
   table.insert(command, 1, "env")
   local layer = assert(call(method, args))
@@ -72,7 +101,7 @@ local function check(keys, text, absent, format)
 end
 
 open()
-check(nil, "FIRST_PANE")
+check(nil, "FIRST_PANE", "Git  feature")
 check(nil, "WRAP_END")
 check(nil, " Windows ")
 check(nil, "Ctrl-T +tab  Ctrl-S +session")
@@ -98,6 +127,44 @@ check(nil, "j/k ↓↑  / search", "Esc back")
 check("\027")
 wait_closed()
 
+assert(not rex.exec({"test", "-e", dir .. "/requested"}).ok, "PR lookup must be opt-in")
+require("rex-window-picker").setup({picker = "fzf", preview = true, git_preview = true, vim_mode = true})
+open()
+for _ = 1, 40 do
+  if rex.exec({"test", "-e", dir .. "/requested"}).ok then break end
+  rex.sleep(.05)
+end
+assert(rex.exec({"test", "-e", dir .. "/requested"}).ok, "Expected a pending PR lookup")
+check(nil, "PR   Loading")
+check(nil, "FIRST_PANE")
+check(nil, "Git  feature")
+check(nil, "↑0 ↓0")
+check(nil, "1 staged · 1 modified · 1 new")
+check("j", "Git  second")
+check(nil, "#99 MERGED")
+check(nil, "Clean")
+check(nil, "Approved")
+rex.sleep(.6)
+check(nil, "LAST_LINE", "#42")
+check("\021", "#99 MERGED", "LAST_LINE")
+check("\004", "LAST_LINE")
+check("k", "#42 OPEN")
+check(nil, "Review required")
+check(nil, "@alex")
+local function on_branch(branch, expected)
+  assert(rex.exec({"git", "-C", dir .. "/second", "branch", "-m", branch}).ok)
+  check("j", expected)
+  check(nil, "LAST_LINE", "#42")
+  check("k", "FIRST_PANE")
+end
+on_branch("missing", "PR   None")
+on_branch("offline", "PR   Unavailable")
+on_branch("draft", "#43 DRAFT")
+on_branch("closed", "#44 CLOSED")
+check("\027")
+wait_closed()
+
+require("rex-window-picker").setup({picker = "fzf", preview = true, vim_mode = true})
 open()
 check(nil, "FIRST_PANE")
 check("/", "> ")
@@ -164,6 +231,28 @@ assert(new_view.windows[1].focused_block_id == session.block_id)
 assert(call("client.reply", {call_id = session.call_id, result = {}}))
 wait_closed()
 
+assert(call("session.new_window", {
+  session_id = session.args.session_id, window_label = "Outside", focus = false,
+  layout = {block = {flavor = "com.superlogical.terminal.shell", options = {
+    cwd = dir, command = {"sh", "-c", "echo TOP_MARKER; seq 1 100; echo OUTSIDE_GIT; sleep 30"},
+  }}},
+}))
+require("rex-window-picker").setup({picker = "fzf", preview = true, git_preview = true})
+open()
+check("Outside", "OUTSIDE_GIT", "TOP_MARKER")
+check(nil, "OUTSIDE_GIT", "PR   ")
+check("\023", "Git  feature")
+check("\016", "First", "FIRST_PANE")
+check("Outside", "Outside", "First")
+rex.sleep(.4)
+check(nil, "Outside", "OUTSIDE_GIT")
+check("\016", "OUTSIDE_GIT", "TOP_MARKER")
+check("\023jk", "#44 CLOSED")
+check(nil, "LAST_LINE")
+check("\027")
+wait_closed()
+
+require("rex-window-picker").setup({picker = "fzf"})
 open()
 check(nil, "First", "FIRST_PANE")
 check(nil, "Ctrl-J/K ↓↑  Esc close  Enter switch", "Ctrl-P")

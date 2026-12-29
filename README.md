@@ -123,6 +123,36 @@ at the bottom changes when you switch between navigation and search.
 | **Ctrl+U** / **Ctrl+D** | Scroll the preview up / down half a page. |
 | **Ctrl+P** | Hide or show the preview when `preview = true`. |
 
+### Git and pull request status
+
+Add `git_preview = true` to the fzf setup above and reload Rex. This option
+defaults to `false` and requires `preview = true`. Install Git on the session
+host. For GitHub pull requests, sign in to `gh` on that host.
+
+Highlight a tab to see the focused terminal's worktree above its scrollback.
+For example, a branch two commits ahead of its upstream might show
+
+```text
+Git  fix/order-sync  ↑2 ↓0
+2 staged · 3 modified · 1 new
+PR   #42 OPEN
+Review required · Requested @alex
+```
+
+The arrows use local tracking data. The picker never fetches. A file with
+both staged and unstaged changes counts in both groups. Git can group new
+files under an untracked directory. Outside a worktree, you see only the
+terminal preview.
+
+Pause on a row to let `gh pr view` look up the current branch. The Git summary
+and terminal appear first. The PR line shows `OPEN`, `DRAFT`, `MERGED`, or
+`CLOSED`. The review line shows GitHub's decision and any pending requests
+for people or teams. Move away and back to refresh.
+
+- `PR   None` means GitHub found no PR for the branch.
+- `PR   Unavailable` means the lookup failed, timed out, or returned another branch.
+- `PR   —` means HEAD is detached or the branch has no commits.
+
 ### Requirements and limits
 
 - Tested with Rex 1.0.1 and [fzf](https://github.com/junegunn/fzf) 0.73.1.
@@ -156,5 +186,6 @@ Run `lua tests/picker.lua` from the repository root. The tests use a fake Rex
 API and leave your sessions untouched.
 
 Run `sh tests/fzf.sh` for the keyboard, preview, creation, client routing and stale
-selection tests. It starts a temporary Rex server on a private Unix socket
+selection tests. It uses temporary Git worktrees and a fake `gh` for PR states.
+It starts a temporary Rex server on a private Unix socket
 with session restoration disabled and stops it on exit.

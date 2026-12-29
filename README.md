@@ -114,7 +114,9 @@ at the bottom changes when you switch between navigation and search.
 | Key | Action |
 | --- | --- |
 | **j** / **k** | Move down / up in Vim navigation mode, the starting mode with `vim_mode = true`. |
-| **/** | Start fuzzy search from navigation. Type **j** and **k** as ordinary letters. |
+| **n** | Run the configured worktree action for the highlighted tab in Vim navigation mode. |
+| **d** | Close the highlighted tab in Vim navigation mode. Press **y** to confirm or **n** or **Esc** to cancel. |
+| **/** | Start fuzzy search from navigation. Type **j**, **k**, **n**, and **d** as ordinary letters. |
 | **Ctrl+J** / **Ctrl+K** | Move down / up in either mode. |
 | **Esc** | Leave Vim search and keep the filter. Press again to close. |
 | **Enter** | Switch to the highlighted window. |
@@ -122,6 +124,23 @@ at the bottom changes when you switch between navigation and search.
 | **Ctrl+S** | Create a session. |
 | **Ctrl+U** / **Ctrl+D** | Scroll the preview up / down half a page. |
 | **Ctrl+P** | Hide or show the preview when `preview = true`. |
+
+### Worktrees and closing tabs
+
+To use **n**, set `worktree_action` to the name of a Rex action already
+configured on the session host. For example, if **Ctrl+A**, **n** runs
+`worktree_scratch`, add `worktree_action = "worktree_scratch",` to the fzf
+setup above. The picker doesn't define that action. It checks that the
+focused terminal is in a Git worktree, switches to the highlighted tab,
+and runs the action on that pane. The action chooses the branch and layout.
+This works with the preview turned off.
+
+For example, type **/** and `api`, then press **Esc** to keep the results
+and return to navigation. Highlight the source tab and press **n**.
+
+**d** closes the entire Rex tab, including all its panes and running
+processes. Check the session and tab name before pressing **y**. The picker
+leaves Git worktrees and branches on disk.
 
 ### Git and pull request status
 

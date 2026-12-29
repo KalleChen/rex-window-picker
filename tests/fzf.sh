@@ -4,6 +4,26 @@ set -eu
 unset REX_BLOCK REX_CLIENT
 dir=$(mktemp -d /tmp/rex-picker.XXXXXXXX)
 export REX_SERVER="unix://$dir/server.sock"
+export PICKER_TEST_DIR="$dir"
+cat > "$dir/init.lua" <<'LUA'
+rex.action{
+  name = "test_scratch", title = "Test scratch worktree",
+  run = function(ctx)
+    local proc = assert(rex.block.call("com.superlogical.terminal", "process", {block_id = ctx.block_id}))
+    local cwd = (proc.foreground or {}).cwd or proc.child.cwd
+    local dir = assert(os.getenv("PICKER_TEST_DIR"))
+    local root = cwd:gsub("^/private/tmp/", "/tmp/")
+    assert(root == dir .. "/second" or root == dir .. "/first ' checkout", cwd)
+    local name = root == dir .. "/second" and "scratch-test" or "scratch-origin"
+    return assert(rex.session.new_layer{
+      bounds = {0.15, 0.1, 0.7, 0.8}, focus = true,
+      layout = rex.layout.block{flavor = "com.superlogical.terminal.shell", options = {
+        cwd = cwd, command = {"git", "worktree", "add", "-b", name, dir .. "/" .. name},
+      }},
+    })
+  end,
+}
+LUA
 rex server run --log-level error --listen "$REX_SERVER" --restore=false --state-dir "$dir" --config "$dir/init.lua" &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" || true; rm -rf "$dir"' EXIT
@@ -35,7 +55,6 @@ case "$(git branch --show-current)" in
 esac
 SH
 chmod +x "$dir/gh"
-export PICKER_TEST_DIR="$dir"
 sid=$(rex --autostart=false new Alpha --window First --cwd "$repo" --shell=none -- sh -c '
   printf "\033]7501;state=working\007"
   echo FIRST_PANE 1234567890123456789012345678901234567890 WRAP_END; sleep 60')
@@ -54,6 +73,8 @@ rex.call = function(method, args)
   -- Rex drops REX_SERVER when starting a terminal on a non-default socket.
   local command = args.layout.block.options.command
   table.insert(command, 1, "PATH=" .. dir .. ":" .. os.getenv("PATH"))
+  table.insert(command, 1, "REX_CONFIG=" .. dir .. "/init.lua")
+  table.insert(command, 1, "PICKER_TEST_DIR=" .. dir)
   table.insert(command, 1, "REX_SERVER=" .. assert(os.getenv("REX_SERVER")))
   table.insert(command, 1, "env")
   local layer = assert(call(method, args))
@@ -74,7 +95,7 @@ local function open()
   assert(requests <= 2, "Opening fzf should only need the origin session and overlay")
 end
 local function wait_closed()
-  for _ = 1, 40 do
+  for _ = 1, 60 do
     rex.sleep(0.05)
     if rex.session.view{}.windows[1].focused_block_id == rex.block_id then return end
   end
@@ -97,7 +118,7 @@ local function check(keys, text, absent, format)
   end
   pane.format = "text"
   error("Expected " .. text .. " after " .. tostring(keys) .. "\n" ..
-    assert(rex.block.call(terminal, "format", pane)).content)
+    assert(rex.block.call(terminal, "format", pane)).content, 2)
 end
 
 open()
@@ -106,6 +127,7 @@ check(nil, "WRAP_END")
 check(nil, " Windows ")
 check(nil, "Ctrl-T +tab  Ctrl-S +session")
 check(nil, " Preview ")
+check(nil, "d close tab", "n +worktree")
 check(nil, "▸ ◉ Alpha / 1. First")
 check(nil, "! Beta / 1. jk")
 check(nil, "\027[48;5;75m◉", nil, "vt")
@@ -251,6 +273,78 @@ check("\023jk", "#44 CLOSED")
 check(nil, "LAST_LINE")
 check("\027")
 wait_closed()
+
+require("rex-window-picker").setup({picker = "fzf", vim_mode = true, worktree_action = "test_scratch"})
+open()
+check(nil, "n +worktree")
+check("/nd", "> nd", "d close tab")
+check("\027", "n +worktree", "> nd")
+check("dn", "n +worktree", "Close this tab")
+check("\027")
+wait_closed()
+
+local function scratch(expected_window, name)
+  check("n")
+  local go = assert(rex.wait("client_perform_requested", nil, 3))
+  assert(go.action == "session.select" and go.args.window_id == expected_window)
+  assert(call("client.reply", {call_id = go.call_id, result = {}}))
+  wait_closed()
+  for _ = 1, 40 do
+    local result = rex.exec({"git", "-C", dir .. "/" .. name, "branch", "--show-current"})
+    if result.ok and result.stdout == name .. "\n" then return end
+    rex.sleep(.05)
+  end
+  error("Missing worktree " .. name)
+end
+open()
+check(nil, "n +worktree")
+check("/jk", "> jk", "First")
+check("\027", "n +worktree")
+scratch(event.args.window_id, "scratch-test")
+open()
+check(nil, "n +worktree")
+scratch(rex.session.view{}.windows[1].window_id, "scratch-origin")
+
+open()
+check(nil, "First")
+check("/Outside", "> Outside")
+check("\027", "n +worktree")
+check("n", "Select a terminal pane in a Git worktree")
+wait_closed()
+
+local function confirm_close()
+  open()
+  check(nil, "First")
+  check("/Build", "> Build")
+  check("\027", "d close tab")
+  check("d", "Close this tab and all panes?")
+  check(nil, "Beta / 2. Build $(echo UNSAFE)")
+end
+confirm_close()
+check("\027")
+wait_closed()
+assert(#call("session.attach", {session_id = tab.args.session_id}).view.windows == 2)
+confirm_close()
+check("y")
+wait_closed()
+beta = call("session.attach", {session_id = tab.args.session_id}).view
+assert(#beta.windows == 1 and beta.windows[1].window_id == event.args.window_id)
+assert(#rex.session.view{}.windows == 1)
+assert(rex.exec({"test", "-e", dir .. "/scratch-test/.git"}).ok)
+
+-- The tab is moved after the prompt opens. Never close it in its new session.
+open()
+check(nil, "First")
+check("/Outside", "> Outside")
+check("\027", "d close tab")
+check("d", "Close this tab")
+local outside = call("session.attach", {session_id = session.args.session_id}).view.windows[2]
+assert(call("session.transfer_window", {
+  session_id = session.args.session_id, window_id = outside.window_id, to_session_id = tab.args.session_id,
+}))
+check("y", "closed or moved")
+wait_closed()
+assert(call("session.attach", {session_id = tab.args.session_id}).view.windows[2].window_id == outside.window_id)
 
 require("rex-window-picker").setup({picker = "fzf"})
 open()
